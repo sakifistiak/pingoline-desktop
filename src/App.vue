@@ -1,8 +1,11 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { createSipPhone } from './lib/sipPhone';
+import { createTones } from './lib/tones';
 
-// Local storage keys
+const tones = createTones();
+
+// Local storage key
 const STORAGE_KEY = 'pingoline_credentials';
 
 // Auth State
@@ -79,7 +82,7 @@ function normalizeServer(input) {
 async function handleLogin() {
   loginError.value = '';
   if (!username.value || !password.value) {
-    loginError.value = 'Username and password required';
+    loginError.value = 'Extension username and password required';
     return;
   }
 
@@ -121,8 +124,7 @@ async function handleLogin() {
 
     // Mirror phone state to local reactive state
     Object.assign(phoneState, phone.state);
-    
-    // Listen for timer interval
+
     if (timerInterval) clearInterval(timerInterval);
     timerInterval = setInterval(() => {
       Object.assign(phoneState, phone.state);
@@ -140,7 +142,7 @@ async function handleLogin() {
 
     isLoggedIn.value = true;
   } catch (err) {
-    loginError.value = err.message || 'Could not connect to server';
+    loginError.value = err.message || 'Could not connect to PBX server';
   } finally {
     isLoggingIn.value = false;
   }
@@ -174,14 +176,20 @@ const keyMap = [
 ];
 
 function handleKeyPress(k) {
-  if (phone) phone.dtmf(k);
-  if (phoneState.call?.state !== 'active') {
+  tones.playDtmf(k);
+  if (phone && phoneState.call?.state === 'active') {
+    phone.dtmf(k);
+  } else {
     dialTarget.value += k;
   }
 }
 
 function handleBackspace() {
   dialTarget.value = dialTarget.value.slice(0, -1);
+}
+
+function handleClear() {
+  dialTarget.value = '';
 }
 
 function startCall(num = null) {
@@ -219,190 +227,302 @@ const statusText = computed(() => {
     default: return 'Offline';
   }
 });
+
+const callLabel = computed(() => {
+  if (!phoneState.call) return '';
+  switch (phoneState.call.state) {
+    case 'calling': return 'Calling...';
+    case 'ringing': return 'Ringing...';
+    case 'incoming': return 'Incoming Call...';
+    case 'active': return callDuration.value;
+    default: return '';
+  }
+});
+
+function formatTime(isoStr) {
+  if (!isoStr) return '';
+  try {
+    const d = new Date(isoStr);
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+function formatDuration(sec) {
+  if (!sec || sec <= 0) return '0s';
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}m ${s}s` : `${s}s`;
+}
 </script>
 
 <template>
-  <div class="dialer-container">
+  <div class="app-root">
     <audio ref="audioElement" autoplay class="hidden-audio" />
 
-    <!-- 1. LOGIN VIEW -->
-    <div v-if="!isLoggedIn" class="login-box">
-      <div class="brand-header">
-        <div class="logo-badge">
-          <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
-          </svg>
+    <!-- 1. LOGIN SCREEN -->
+    <div v-if="!isLoggedIn" class="login-view">
+      <div class="login-card">
+        <div class="brand-badge-row">
+          <div class="logo-box">
+            <svg class="w-6 h-6 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-name">PingoLine</h1>
+            <p class="brand-tag">Cloud Telephony Softphone</p>
+          </div>
         </div>
-        <h1 class="brand-title">PingoLine</h1>
-        <p class="brand-subtitle">Ultra-lightweight Business Softphone</p>
+
+        <form @submit.prevent="handleLogin" class="login-form">
+          <div v-if="loginError" class="alert-error">
+            {{ loginError }}
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">PBX Domain / Server</label>
+            <input v-model="serverUrl" type="url" placeholder="https://pingoline.com" required class="form-input" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Extension Username</label>
+            <input v-model="username" type="text" placeholder="e.g. 1001" required class="form-input" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">SIP Password</label>
+            <input v-model="password" type="password" placeholder="••••••••" required class="form-input" />
+          </div>
+
+          <div class="remember-box">
+            <label class="remember-label">
+              <input v-model="rememberMe" type="checkbox" class="accent-checkbox" />
+              <span>Remember login</span>
+            </label>
+          </div>
+
+          <button type="submit" :disabled="isLoggingIn" class="btn-primary w-full">
+            <span v-if="isLoggingIn">Connecting to PBX...</span>
+            <span v-else>Connect Extension</span>
+          </button>
+        </form>
       </div>
-
-      <form @submit.prevent="handleLogin" class="login-form">
-        <div v-if="loginError" class="alert-error">
-          {{ loginError }}
-        </div>
-
-        <div class="form-group">
-          <label>PBX Server</label>
-          <input v-model="serverUrl" type="url" placeholder="https://pingoline.com" required class="input-field" />
-        </div>
-
-        <div class="form-group">
-          <label>Extension / SIP Username</label>
-          <input v-model="username" type="text" placeholder="e.g. 1001" required class="input-field" />
-        </div>
-
-        <div class="form-group">
-          <label>SIP Password</label>
-          <input v-model="password" type="password" placeholder="••••••••" required class="input-field" />
-        </div>
-
-        <div class="remember-row">
-          <label class="checkbox-label">
-            <input v-model="rememberMe" type="checkbox" />
-            <span>Remember credentials</span>
-          </label>
-        </div>
-
-        <button type="submit" :disabled="isLoggingIn" class="btn-primary">
-          <span v-if="isLoggingIn">Connecting...</span>
-          <span v-else>Sign In</span>
-        </button>
-      </form>
     </div>
 
-    <!-- 2. MAIN DIALER VIEW -->
-    <div v-else class="phone-interface">
-      <!-- Status Topbar -->
-      <header class="top-bar">
-        <div class="user-meta">
-          <div class="status-indicator" :class="phoneState.status"></div>
-          <span class="user-ext">Ext {{ phoneState.extension || username }}</span>
-          <span class="status-label">({{ statusText }})</span>
+    <!-- 2. MAIN DIALER INTERFACE (Website Style) -->
+    <div v-else class="dialer-view">
+      <!-- Top Brand & Extension Header -->
+      <header class="app-header">
+        <div class="flex items-center gap-2">
+          <div class="header-logo-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="w-4 h-4 text-white">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+            </svg>
+          </div>
+          <div>
+            <div class="font-bold text-[14px] text-ink leading-tight">PingoLine</div>
+            <div class="status-pill" :class="phoneState.status">
+              <span class="status-dot" :class="phoneState.status" />
+              <span>Ext {{ phoneState.extension || username }} · {{ statusText }}</span>
+            </div>
+          </div>
         </div>
-        <button @click="handleLogout" title="Logout" class="btn-icon-ghost">
+
+        <button @click="handleLogout" class="btn-ghost" title="Logout / Disconnect">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4">
             <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0013.5 3h-6a2.25 2.25 0 00-2.25 2.25v13.5A2.25 2.25 0 007.5 21h6a2.25 2.25 0 002.25-2.25V15m3 0l3-3m0 0l-3-3m3 3H9" />
           </svg>
         </button>
       </header>
 
-      <!-- Active / Ringing Call Overlay -->
-      <div v-if="phoneState.call" class="call-overlay">
-        <div class="call-avatar" :class="{ 'pulse-ring': phoneState.call.state === 'ringing' || phoneState.call.state === 'calling' }">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-10 h-10">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z" />
-          </svg>
-        </div>
-
-        <h2 class="call-remote">{{ phoneState.call.remote }}</h2>
-        <p class="call-state-tag">
-          {{ phoneState.call.state === 'active' ? callDuration : (phoneState.call.state === 'incoming' ? 'Incoming Call...' : 'Calling...') }}
-        </p>
-
-        <!-- DTMF Pad when requested in call -->
-        <div v-if="showDtmfPad" class="dtmf-inline-pad">
-          <div class="pad-grid">
-            <button v-for="k in keyMap" :key="k.key" @click="handleKeyPress(k.key)" class="key-btn sm">
-              <span class="num">{{ k.key }}</span>
-            </button>
+      <!-- Active / Ringing Call Overlay (Website Phone.vue Style) -->
+      <div v-if="phoneState.call" class="active-call-card">
+        <div class="call-card-body">
+          <div class="call-dir-tag">
+            {{ phoneState.call.direction === 'incoming' ? 'Incoming Call' : 'Outbound Call' }}
           </div>
-        </div>
+          <div class="call-remote-number">
+            {{ phoneState.call.remote || 'Unknown' }}
+          </div>
+          <div class="call-state-timer" :class="{ 'is-active': phoneState.call.state === 'active' }">
+            <span v-if="phoneState.call.state === 'active'" class="timer-dot animate-pulse"></span>
+            <span>{{ callLabel }}</span>
+          </div>
 
-        <!-- In-Call Actions -->
-        <div class="call-actions">
-          <template v-if="phoneState.call.state === 'incoming'">
-            <button @click="answerCall" class="btn-round btn-accept" title="Answer">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="w-7 h-7">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
-              </svg>
-            </button>
-            <button @click="hangupCall" class="btn-round btn-decline" title="Decline">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="w-7 h-7">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </template>
+          <!-- Inline DTMF Pad -->
+          <div v-if="showDtmfPad" class="dtmf-box">
+            <div class="dtmf-grid">
+              <button v-for="k in keyMap" :key="k.key" @click="handleKeyPress(k.key)" class="dtmf-btn">
+                {{ k.key }}
+              </button>
+            </div>
+          </div>
 
-          <template v-else>
-            <button @click="toggleMute" :class="{ active: phoneState.call.muted }" class="btn-round btn-secondary-call" title="Mute">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5">
-                <path v-if="!phoneState.call.muted" stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15a3 3 0 01-3-3V4.5a3 3 0 116 0V12a3 3 0 01-3 3z" />
-                <path v-else stroke-linecap="round" stroke-linejoin="round" d="M17.25 9.75v2.25m-10.5-2.25v2.25m6 6.75v3.75m-3.75 0h7.5M9.75 15a3 3 0 01-3-3V4.5a3 3 0 016 0v.75m3 6.75a3 3 0 01-3 3m-9-12l18 18" />
-              </svg>
-            </button>
+          <!-- Action Buttons -->
+          <div class="call-ctrl-row">
+            <template v-if="phoneState.call.state === 'incoming'">
+              <button @click="answerCall" class="btn-answer">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="w-6 h-6">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
+                </svg>
+                <span>Answer</span>
+              </button>
+              <button @click="hangupCall" class="btn-hangup">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="w-6 h-6">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+                <span>Reject</span>
+              </button>
+            </template>
 
-            <button @click="showDtmfPad = !showDtmfPad" :class="{ active: showDtmfPad }" class="btn-round btn-secondary-call" title="Keypad">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
-              </svg>
-            </button>
+            <template v-else>
+              <button @click="toggleMute" :class="{ 'btn-ctrl-active': phoneState.call.muted }" class="btn-ctrl" title="Mute Microphone">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5">
+                  <path v-if="!phoneState.call.muted" stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 006-6v-1.5m-6 7.5a6 6 0 01-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15a3 3 0 01-3-3V4.5a3 3 0 116 0V12a3 3 0 01-3 3z" />
+                  <path v-else stroke-linecap="round" stroke-linejoin="round" d="M17.25 9.75v2.25m-10.5-2.25v2.25m6 6.75v3.75m-3.75 0h7.5M9.75 15a3 3 0 01-3-3V4.5a3 3 0 016 0v.75m3 6.75a3 3 0 01-3 3m-9-12l18 18" />
+                </svg>
+                <span class="text-[11px]">{{ phoneState.call.muted ? 'Unmute' : 'Mute' }}</span>
+              </button>
 
-            <button @click="hangupCall" class="btn-round btn-decline" title="Hangup">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="w-7 h-7">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-          </template>
+              <button @click="showDtmfPad = !showDtmfPad" :class="{ 'btn-ctrl-active': showDtmfPad }" class="btn-ctrl" title="Keypad">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
+                </svg>
+                <span class="text-[11px]">Keypad</span>
+              </button>
+
+              <button @click="hangupCall" class="btn-hangup" title="End Call">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="w-6 h-6">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+                <span>End Call</span>
+              </button>
+            </template>
+          </div>
         </div>
       </div>
 
-      <!-- Normal Dialer / History Views -->
-      <div v-else class="main-body">
-        <!-- Navigation Tabs -->
-        <div class="tabs-bar">
-          <button @click="activeTab = 'dialer'" :class="{ active: activeTab === 'dialer' }" class="tab-btn">Keypad</button>
-          <button @click="activeTab = 'history'" :class="{ active: activeTab === 'history' }" class="tab-btn">Recent Calls</button>
-        </div>
+      <!-- Main Dialer / History Navigation Body -->
+      <div v-else class="content-body">
+        <!-- Tab Navigation Bar (Signal Clean Design) -->
+        <nav class="nav-tabs">
+          <button @click="activeTab = 'dialer'" :class="{ 'tab-active': activeTab === 'dialer' }" class="nav-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" />
+            </svg>
+            <span>Keypad</span>
+          </button>
+          <button @click="activeTab = 'history'" :class="{ 'tab-active': activeTab === 'history' }" class="nav-tab-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>Call History</span>
+          </button>
+        </nav>
 
-        <!-- KEYPAD VIEW -->
-        <div v-if="activeTab === 'dialer'" class="keypad-panel">
-          <div class="display-box">
-            <input v-model="dialTarget" type="text" placeholder="Enter number..." class="dial-input" />
-            <button v-if="dialTarget" @click="handleBackspace" class="backspace-btn" title="Backspace">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9.75L14.25 12m0 0l2.25 2.25M14.25 12l2.25-2.25M14.25 12L12 14.25m-2.58 4.92l-6.375-6.375a1.125 1.125 0 010-1.59L9.42 4.83c.211-.211.498-.33.796-.33H19.5a2.25 2.25 0 012.25 2.25v10.5a2.25 2.25 0 01-2.25 2.25h-9.284c-.298 0-.585-.119-.796-.33z" />
-              </svg>
+        <!-- 1. KEYPAD VIEW -->
+        <div v-if="activeTab === 'dialer'" class="keypad-container">
+          <!-- Number Input Area (Styled after Landing.vue / Phone.vue) -->
+          <div class="display-container">
+            <div class="display-subtext">
+              <span v-if="!dialTarget">Enter phone number to call</span>
+              <span v-else class="text-accent font-medium">Ready to call</span>
+            </div>
+            <div class="display-row">
+              <input
+                v-model="dialTarget"
+                type="text"
+                placeholder="—"
+                class="phone-input"
+                inputmode="tel"
+                @keydown.enter.prevent="startCall()"
+              />
+              <button
+                v-if="dialTarget"
+                @click="handleBackspace"
+                class="btn-delete"
+                title="Delete digit"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 9.75L14.25 12m0 0l2.25 2.25M14.25 12l2.25-2.25M14.25 12L12 14.25m-2.58 4.92l-6.375-6.375a1.125 1.125 0 010-1.59L9.42 4.83c.211-.211.498-.33.796-.33H19.5a2.25 2.25 0 012.25 2.25v10.5a2.25 2.25 0 01-2.25 2.25h-9.284c-.298 0-.585-.119-.796-.33z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- 3x4 Keypad Grid (Clean website styling) -->
+          <div class="keypad-grid">
+            <button
+              v-for="k in keyMap"
+              :key="k.key"
+              type="button"
+              @click="handleKeyPress(k.key)"
+              class="dial-key"
+            >
+              <span class="key-digit">{{ k.key }}</span>
+              <span class="key-letters" v-if="k.sub">{{ k.sub }}</span>
             </button>
           </div>
 
-          <div class="pad-grid">
-            <button v-for="k in keyMap" :key="k.key" @click="handleKeyPress(k.key)" class="key-btn">
-              <span class="num">{{ k.key }}</span>
-              <span class="sub" v-if="k.sub">{{ k.sub }}</span>
-            </button>
-          </div>
-
-          <div class="call-btn-row">
-            <button @click="startCall()" :disabled="!dialTarget" class="btn-dial">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="w-6 h-6">
+          <!-- Action Button: Call -->
+          <div class="call-action-box">
+            <button
+              type="button"
+              @click="startCall()"
+              :disabled="phoneState.status !== 'registered' || !dialTarget"
+              class="btn-call-primary"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" class="w-5 h-5">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
               </svg>
+              <span>Call</span>
             </button>
           </div>
         </div>
 
-        <!-- RECENT CALLS VIEW -->
-        <div v-else class="history-panel">
-          <div v-if="!phoneState.history.length" class="empty-state">
-            <p>No recent calls</p>
+        <!-- 2. RECENT CALL HISTORY (Website Table / List Style) -->
+        <div v-else class="history-container">
+          <div v-if="!phoneState.history.length" class="empty-history">
+            <div class="empty-icon-circle">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="w-7 h-7 text-muted">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <p class="text-[14px] font-semibold text-ink">No recent calls</p>
+            <p class="text-[12px] text-muted mt-1">Calls made or received on this extension will appear here.</p>
           </div>
+
           <div v-else class="history-list">
-            <div v-for="(h, idx) in phoneState.history" :key="idx" class="history-item" @click="startCall(h.remote)">
-              <div class="h-icon" :class="h.direction">
-                <svg v-if="h.direction === 'outbound'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4">
+            <div
+              v-for="(h, idx) in phoneState.history"
+              :key="idx"
+              class="history-card"
+              @click="startCall(h.remote)"
+            >
+              <div class="dir-icon-badge" :class="h.direction">
+                <svg v-if="h.direction === 'outbound'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="w-4 h-4 text-accent">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 19.5l15-15m0 0H8.25m11.25 0v11.25" />
                 </svg>
-                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4">
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" class="w-4 h-4 text-ok">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 4.5l-15 15m0 0h11.25m-11.25 0V8.25" />
                 </svg>
               </div>
-              <div class="h-details">
-                <p class="h-num">{{ h.remote }}</p>
-                <p class="h-meta">{{ h.outcome }} · {{ new Date(h.at).toLocaleTimeString() }}</p>
+
+              <div class="history-info">
+                <div class="history-num">{{ h.remote }}</div>
+                <div class="history-meta">
+                  <span class="capitalize">{{ h.outcome || 'Completed' }}</span>
+                  <span>·</span>
+                  <span>{{ formatDuration(h.seconds) }}</span>
+                  <span>·</span>
+                  <span>{{ formatTime(h.at) }}</span>
+                </div>
               </div>
-              <button class="h-call-btn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4">
+
+              <button class="btn-history-call" title="Call back">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4 text-accent">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" />
                 </svg>
               </button>
@@ -415,7 +535,29 @@ const statusText = computed(() => {
 </template>
 
 <style>
-/* CSS Reset & App Styles */
+/* PingoLine "Signal" Theme Tokens */
+:root {
+  --color-canvas: #f4f6f7;
+  --color-card: #ffffff;
+  --color-subtle: #f8fafb;
+  --color-line: #e3e8ec;
+  --color-line-2: #eef2f4;
+  --color-field: #d5dde3;
+  --color-ink: #0b1a2b;
+  --color-ink-2: #3b4c59;
+  --color-muted: #5b6b78;
+  --color-faint: #8a98a3;
+  --color-accent: #ea580c;
+  --color-accent-soft: #fff3ec;
+  --color-accent-strong: #c2410c;
+  --color-ok: #0f8a5f;
+  --color-ok-soft: #e6f7ef;
+  --color-warn: #c27803;
+  --color-warn-soft: #fef7ea;
+  --color-bad: #c4452a;
+  --color-bad-soft: #fdf2f0;
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -424,144 +566,422 @@ const statusText = computed(() => {
 }
 
 body {
-  font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
-  background-color: #0b1a2b;
-  color: #f8fafc;
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--color-canvas);
+  color: var(--color-ink);
   height: 100vh;
   overflow: hidden;
+  font-size: 14px;
 }
 
-.dialer-container {
+.app-root {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #0b1a2b;
+  background: var(--color-canvas);
 }
 
 .hidden-audio {
   display: none;
 }
 
-/* 1. Login Styles */
-.login-box {
+/* 1. Login View Styling */
+.login-view {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
   align-items: center;
+  justify-content: center;
   height: 100%;
-  padding: 24px;
+  padding: 20px;
+  background: var(--color-canvas);
 }
 
-.brand-header {
-  text-align: center;
-  margin-bottom: 24px;
-}
-
-.logo-badge {
-  width: 52px;
-  height: 52px;
-  background: #ea580c;
+.login-card {
+  width: 100%;
+  max-width: 340px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
   border-radius: 14px;
+  padding: 24px;
+  box-shadow: 0 4px 16px rgba(11, 26, 43, 0.05);
+}
+
+.brand-badge-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.logo-box {
+  width: 44px;
+  height: 44px;
+  background: var(--color-accent);
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin: 0 auto 12px;
-  box-shadow: 0 4px 14px rgba(234, 88, 12, 0.4);
+  box-shadow: 0 3px 10px rgba(234, 88, 12, 0.35);
 }
 
-.logo-icon {
-  width: 28px;
-  height: 28px;
-  color: #fff;
-}
-
-.brand-title {
-  font-size: 22px;
+.brand-name {
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: -0.5px;
+  color: var(--color-ink);
+  letter-spacing: -0.3px;
 }
 
-.brand-subtitle {
+.brand-tag {
   font-size: 12px;
-  color: #94a3b8;
-  margin-top: 4px;
+  color: var(--color-muted);
 }
 
 .login-form {
-  width: 100%;
-  max-width: 320px;
-}
-
-.alert-error {
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #fca5a5;
-  padding: 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  margin-bottom: 14px;
-  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .form-group {
-  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
-.form-group label {
-  display: block;
-  font-size: 11px;
+.form-label {
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  color: #94a3b8;
-  margin-bottom: 6px;
-  letter-spacing: 0.5px;
+  color: var(--color-ink-2);
 }
 
-.input-field {
-  width: 100%;
-  height: 40px;
-  background: #14273d;
-  border: 1px solid #1e3a5f;
+.form-input {
+  height: 38px;
+  background: var(--color-subtle);
+  border: 1px solid var(--color-field);
   border-radius: 8px;
-  color: #fff;
   padding: 0 12px;
-  font-size: 14px;
+  font-size: 13px;
+  color: var(--color-ink);
   outline: none;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, background-color 0.15s;
 }
 
-.input-field:focus {
-  border-color: #ea580c;
+.form-input:focus {
+  background: #ffffff;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.12);
 }
 
-.remember-row {
-  margin-bottom: 20px;
+.remember-box {
+  margin-top: 2px;
 }
 
-.checkbox-label {
+.remember-label {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--color-muted);
   cursor: pointer;
+}
+
+.accent-checkbox {
+  accent-color: var(--color-accent);
+  width: 15px;
+  height: 15px;
+}
+
+.alert-error {
+  background: var(--color-bad-soft);
+  border: 1px solid var(--color-bad);
+  color: var(--color-bad);
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 2. Main Softphone Layout */
+.dialer-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: var(--color-card);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.header-logo-icon {
+  width: 28px;
+  height: 28px;
+  background: var(--color-accent);
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-faint);
+}
+
+.status-dot.registered {
+  background: var(--color-ok);
+  box-shadow: 0 0 6px rgba(15, 138, 95, 0.6);
+}
+
+.status-dot.connecting {
+  background: var(--color-warn);
+}
+
+.status-dot.failed {
+  background: var(--color-bad);
+}
+
+.btn-ghost {
+  background: none;
+  border: none;
+  color: var(--color-muted);
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.btn-ghost:hover {
+  background: var(--color-line-2);
+  color: var(--color-ink);
+}
+
+/* Tab Navigation */
+.nav-tabs {
+  display: flex;
+  background: var(--color-card);
+  border-bottom: 1px solid var(--color-line);
+  padding: 0 12px;
+  gap: 8px;
+}
+
+.nav-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.nav-tab-btn:hover {
+  color: var(--color-ink);
+}
+
+.nav-tab-btn.tab-active {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+
+/* Content Body */
+.content-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Keypad Section */
+.keypad-container {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 14px 18px 18px 18px;
+}
+
+.display-container {
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+}
+
+.display-subtext {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-faint);
+  text-align: center;
+  margin-bottom: 4px;
+}
+
+.display-row {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.phone-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 24px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--color-ink);
+  letter-spacing: 1.5px;
+}
+
+.phone-input::placeholder {
+  color: var(--color-faint);
+  font-weight: 400;
+}
+
+.btn-delete {
+  position: absolute;
+  right: 0;
+  background: none;
+  border: none;
+  color: var(--color-muted);
+  cursor: pointer;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  transition: color 0.15s, background-color 0.15s;
+}
+
+.btn-delete:hover {
+  color: var(--color-bad);
+  background: var(--color-bad-soft);
+}
+
+/* Keypad Grid (3 columns) */
+.keypad-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.dial-key {
+  height: 52px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: all 0.12s ease-in-out;
+}
+
+.dial-key:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.dial-key:active {
+  transform: scale(0.96);
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+.key-digit {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-ink);
+  line-height: 1.1;
+}
+
+.key-letters {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--color-faint);
+  letter-spacing: 1.2px;
+}
+
+/* Call Button */
+.call-action-box {
+  display: flex;
+}
+
+.btn-call-primary {
+  width: 100%;
+  height: 48px;
+  background: var(--color-accent);
+  color: #ffffff;
+  border: none;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.3);
+  transition: background-color 0.15s, transform 0.1s;
+}
+
+.btn-call-primary:hover:not(:disabled) {
+  background: var(--color-accent-strong);
+}
+
+.btn-call-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.btn-call-primary:disabled {
+  background: var(--color-field);
+  color: var(--color-faint);
+  box-shadow: none;
+  cursor: not-allowed;
 }
 
 .btn-primary {
-  width: 100%;
   height: 42px;
-  background: #ea580c;
+  background: var(--color-accent);
+  color: #ffffff;
   border: none;
   border-radius: 8px;
-  color: #fff;
-  font-weight: 600;
   font-size: 14px;
+  font-weight: 600;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background-color 0.15s;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #c2410c;
+  background: var(--color-accent-strong);
 }
 
 .btn-primary:disabled {
@@ -569,357 +989,215 @@ body {
   cursor: not-allowed;
 }
 
-/* 2. Main Phone Interface */
-.phone-interface {
+/* Active Call Card (Styled strictly after website's Phone.vue) */
+.active-call-card {
+  flex: 1;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  justify-content: center;
+  padding: 24px;
+  background: var(--color-canvas);
 }
 
-.top-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  background: #112237;
-  border-bottom: 1px solid #1e3a5f;
+.call-card-body {
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 16px;
+  padding: 24px 20px;
+  text-align: center;
+  box-shadow: 0 4px 20px rgba(11, 26, 43, 0.06);
 }
 
-.user-meta {
-  display: flex;
+.call-dir-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.call-remote-number {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--color-ink);
+  margin: 10px 0 4px;
+}
+
+.call-state-timer {
+  display: inline-flex;
   align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-warn);
+}
+
+.call-state-timer.is-active {
+  color: var(--color-ok);
+  font-family: 'IBM Plex Mono', monospace;
+}
+
+.timer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-ok);
+}
+
+/* DTMF In-call Pad */
+.dtmf-box {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+}
+
+.dtmf-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
   gap: 8px;
 }
 
-.status-indicator {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #64748b;
-}
-
-.status-indicator.registered {
-  background: #10b981;
-  box-shadow: 0 0 8px #10b981;
-}
-
-.status-indicator.connecting {
-  background: #f59e0b;
-}
-
-.status-indicator.failed {
-  background: #ef4444;
-}
-
-.user-ext {
-  font-weight: 600;
-  font-size: 13px;
-}
-
-.status-label {
-  font-size: 11px;
-  color: #94a3b8;
-}
-
-.btn-icon-ghost {
-  background: none;
-  border: none;
-  color: #94a3b8;
+.dtmf-btn {
+  height: 38px;
+  background: var(--color-subtle);
+  border: 1px solid var(--color-field);
+  border-radius: 8px;
+  font-weight: 700;
+  color: var(--color-ink);
   cursor: pointer;
-  padding: 6px;
-  border-radius: 6px;
+}
+
+.dtmf-btn:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+}
+
+/* Call Control Action Row */
+.call-ctrl-row {
   display: flex;
   align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 24px;
 }
 
-.btn-icon-ghost:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.tabs-bar {
+.btn-ctrl {
   display: flex;
-  background: #0f1d2f;
-  border-bottom: 1px solid #1e3a5f;
-}
-
-.tab-btn {
-  flex: 1;
-  height: 38px;
-  background: none;
-  border: none;
-  color: #94a3b8;
-  font-size: 12px;
-  font-weight: 600;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 64px;
+  height: 58px;
+  background: var(--color-subtle);
+  border: 1px solid var(--color-field);
+  border-radius: 12px;
+  color: var(--color-ink-2);
   cursor: pointer;
-  border-bottom: 2px solid transparent;
+  transition: all 0.15s;
 }
 
-.tab-btn.active {
-  color: #ea580c;
-  border-bottom-color: #ea580c;
+.btn-ctrl:hover {
+  background: var(--color-line-2);
+  color: var(--color-ink);
 }
 
-.main-body {
+.btn-ctrl-active {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.btn-answer {
   flex: 1;
+  height: 52px;
+  background: var(--color-ok);
+  color: #ffffff;
+  border: none;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.btn-hangup {
+  flex: 1;
+  max-width: 150px;
+  height: 52px;
+  background: var(--color-bad);
+  color: #ffffff;
+  border: none;
+  border-radius: 12px;
+  font-weight: 700;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.btn-hangup:hover {
+  background: #b42318;
+}
+
+/* History Tab Styles */
+.history-container {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+
+.empty-history {
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 16px;
+  text-align: center;
 }
 
-.keypad-panel {
-  flex: 1;
+.empty-icon-circle {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--color-line-2);
   display: flex;
-  flex-direction: column;
-  padding: 16px;
-  justify-content: space-between;
-}
-
-.display-box {
-  position: relative;
+  align-items: center;
+  justify-content: center;
   margin-bottom: 12px;
 }
 
-.dial-input {
-  width: 100%;
-  height: 52px;
-  background: #14273d;
-  border: 1px solid #1e3a5f;
-  border-radius: 12px;
-  color: #fff;
-  font-size: 20px;
-  font-weight: 600;
-  text-align: center;
-  letter-spacing: 1px;
-  outline: none;
-}
-
-.backspace-btn {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: none;
-  border: none;
-  color: #94a3b8;
-  cursor: pointer;
-}
-
-.backspace-btn:hover {
-  color: #fff;
-}
-
-.pad-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.key-btn {
-  height: 56px;
-  background: #14273d;
-  border: 1px solid #1e3a5f;
-  border-radius: 14px;
-  color: #fff;
-  cursor: pointer;
+.history-list {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  transition: all 0.1s;
+  gap: 8px;
 }
 
-.key-btn:active {
-  background: #ea580c;
-  border-color: #ea580c;
-  transform: scale(0.96);
-}
-
-.key-btn .num {
-  font-size: 19px;
-  font-weight: 600;
-  line-height: 1.1;
-}
-
-.key-btn .sub {
-  font-size: 9px;
-  color: #94a3b8;
-  letter-spacing: 1.2px;
-}
-
-.key-btn.sm {
-  height: 44px;
-  border-radius: 10px;
-}
-
-.key-btn.sm .num {
-  font-size: 16px;
-}
-
-.call-btn-row {
-  display: flex;
-  justify-content: center;
-  margin-top: 4px;
-}
-
-.btn-dial {
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: #10b981;
-  border: none;
-  color: #fff;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 16px rgba(16, 185, 129, 0.4);
-  transition: transform 0.1s;
-}
-
-.btn-dial:hover:not(:disabled) {
-  background: #059669;
-  transform: scale(1.04);
-}
-
-.btn-dial:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-  box-shadow: none;
-}
-
-/* Call Overlay */
-.call-overlay {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: #0b1a2b;
-}
-
-.call-avatar {
-  width: 90px;
-  height: 90px;
-  border-radius: 50%;
-  background: #172c45;
-  border: 2px solid #1e3a5f;
-  color: #ea580c;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 20px;
-}
-
-.call-avatar.pulse-ring {
-  animation: pulse-ring-anim 1.5s infinite;
-}
-
-@keyframes pulse-ring-anim {
-  0% { box-shadow: 0 0 0 0 rgba(234, 88, 12, 0.6); }
-  70% { box-shadow: 0 0 0 20px rgba(234, 88, 12, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(234, 88, 12, 0); }
-}
-
-.call-remote {
-  font-size: 22px;
-  font-weight: 700;
-  margin-bottom: 6px;
-}
-
-.call-state-tag {
-  font-size: 14px;
-  color: #10b981;
-  font-weight: 600;
-  margin-bottom: 24px;
-}
-
-.call-actions {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-}
-
-.btn-round {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  border: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  transition: transform 0.1s;
-}
-
-.btn-round:hover {
-  transform: scale(1.06);
-}
-
-.btn-accept {
-  background: #10b981;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4);
-}
-
-.btn-decline {
-  background: #ef4444;
-  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.4);
-}
-
-.btn-secondary-call {
-  background: #172c45;
-  border: 1px solid #1e3a5f;
-  color: #94a3b8;
-}
-
-.btn-secondary-call.active {
-  background: #ea580c;
-  color: #fff;
-  border-color: #ea580c;
-}
-
-.dtmf-inline-pad {
-  width: 100%;
-  max-width: 260px;
-  margin-bottom: 20px;
-}
-
-/* History List */
-.history-panel {
-  flex: 1;
-  overflow-y: auto;
-  padding: 12px;
-}
-
-.empty-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  color: #64748b;
-  font-size: 13px;
-}
-
-.history-item {
+.history-card {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 10px 14px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
   border-radius: 10px;
-  background: #112237;
-  border: 1px solid #1e3a5f;
-  margin-bottom: 8px;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: all 0.15s;
 }
 
-.history-item:hover {
-  background: #172c45;
+.history-card:hover {
+  border-color: var(--color-accent);
+  background: var(--color-subtle);
 }
 
-.h-icon {
+.dir-icon-badge {
   width: 32px;
   height: 32px;
   border-radius: 8px;
@@ -928,35 +1206,48 @@ body {
   justify-content: center;
 }
 
-.h-icon.outbound {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
+.dir-icon-badge.outbound {
+  background: var(--color-accent-soft);
 }
 
-.h-icon.inbound {
-  background: rgba(59, 130, 246, 0.15);
-  color: #3b4c59;
+.dir-icon-badge.inbound {
+  background: var(--color-ok-soft);
 }
 
-.h-details {
+.history-info {
   flex: 1;
+  min-width: 0;
 }
 
-.h-num {
+.history-num {
+  font-family: 'IBM Plex Mono', monospace;
   font-size: 14px;
   font-weight: 600;
+  color: var(--color-ink);
 }
 
-.h-meta {
+.history-meta {
+  display: flex;
+  gap: 4px;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--color-muted);
+  margin-top: 2px;
 }
 
-.h-call-btn {
-  background: none;
-  border: none;
-  color: #10b981;
+.btn-history-call {
+  width: 32px;
+  height: 32px;
+  background: var(--color-subtle);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  padding: 6px;
+}
+
+.btn-history-call:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
 }
 </style>
