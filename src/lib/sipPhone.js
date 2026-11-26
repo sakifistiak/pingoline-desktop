@@ -116,6 +116,10 @@ export function createSipPhone({ wsUrl, domain, iceServers, audioElement }) {
         });
         newSession.on('failed', (e) => {
             stopEarlyMedia();
+            console.error('[SIP] Call failed:', e.cause, e.message);
+            if (e.cause && e.cause !== JsSIP.C.causes.CANCELED) {
+                state.error = `Call failed: ${e.cause}`;
+            }
             finish(e.cause === JsSIP.C.causes.CANCELED ? 'cancelled' : (e.cause ?? 'failed'));
         });
     }
@@ -191,6 +195,7 @@ export function createSipPhone({ wsUrl, domain, iceServers, audioElement }) {
         }
 
         try {
+            state.error = null;
             console.log(`[SIP] Placing call to: sip:${target}@${domain}`);
             const outgoing = ua.call(`sip:${target}@${domain}`, {
                 mediaConstraints,

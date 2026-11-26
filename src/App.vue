@@ -487,6 +487,12 @@ function formatDuration(sec) {
         <!-- 1. KEYPAD VIEW -->
         <div v-if="activeTab === 'dialer'" class="keypad-panel">
           
+          <!-- Call / Registration Error Banner -->
+          <div v-if="phoneState.error" style="margin: 6px 16px 0; padding: 6px 10px; border-radius: 8px; background: #fdf2f0; border: 1px solid #f5c2b8; color: #c4452a; font-size: 11px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+            <span>{{ phoneState.error }}</span>
+            <button type="button" @click="phoneState.error = null" style="background: none; border: none; color: #c4452a; cursor: pointer; font-weight: 700;">×</button>
+          </div>
+
           <!-- Number Input Area -->
           <div class="display-container">
             <div class="display-row">
