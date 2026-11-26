@@ -885,21 +885,21 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 8px;
-  border-radius: 12px;
-  background: #e6f7ef;
-  font-size: 11px;
-  font-weight: 600;
-  color: #067647;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: #5B6B78;
 }
 
 .status-pill.connecting {
-  background: #fef7ea;
+  background: transparent;
   color: #c27803;
 }
 
 .status-pill.failed {
-  background: #fdf2f0;
+  background: transparent;
   color: #c4452a;
 }
 
