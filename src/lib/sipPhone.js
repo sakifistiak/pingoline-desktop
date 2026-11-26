@@ -65,7 +65,7 @@ export function createSipPhone({ wsUrl, domain, iceServers, audioElement }) {
         session = newSession;
         const remote = newSession.remote_identity?.uri?.user ?? '';
 
-        state.call = { direction, remote, state: direction === 'in' ? 'incoming' : 'calling', startedAt: null, muted: false };
+        state.call = { direction, remote, state: direction === 'in' ? 'incoming' : 'calling', startedAt: null, muted: false, held: false };
 
         if (direction === 'in') {
             tones.play('ring');
@@ -230,8 +230,25 @@ export function createSipPhone({ wsUrl, domain, iceServers, audioElement }) {
         if (session && state.call?.state === 'active') session.sendDTMF(tone, { transportType: 'RFC2833', duration: 160, interToneGap: 80 });
     }
 
+    function toggleHold() {
+        if (!session || !state.call) return;
+        if (state.call.held) {
+            session.unhold();
+            state.call.held = false;
+        } else {
+            session.hold();
+            state.call.held = true;
+        }
+    }
+
+    function transfer(target) {
+        if (!session || !state.call || !target) return;
+        const clean = target.replace(/[^0-9*#+]/g, '');
+        session.refer(clean);
+    }
+
     // Must run inside a click handler (browser autoplay rules).
     const unlockAudio = () => tones.unlock();
 
-    return { state, connect, disconnect, call, answer, hangup, toggleMute, dtmf, unlockAudio };
+    return { state, connect, disconnect, call, answer, hangup, toggleMute, toggleHold, transfer, dtmf, unlockAudio };
 }
