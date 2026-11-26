@@ -420,8 +420,8 @@ function formatDuration(sec) {
           </div>
         </div>
 
-        <!-- 6 IN-CALL ACTION TILES (2 Rows x 3 Cols) -->
-        <div class="incall-action-grid">
+        <!-- 6 IN-CALL ACTION TILES (2 Rows x 3 Cols: only active once call is answered/connected) -->
+        <div v-if="phoneState.call.state === 'active'" class="incall-action-grid">
           
           <!-- 1. Mute -->
           <button @click="toggleMute" :class="{ 'tile-active': phoneState.call.muted }" class="action-tile">

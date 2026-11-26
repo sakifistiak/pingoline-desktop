@@ -209,7 +209,10 @@ export function createSipPhone({ wsUrl, domain, iceServers, audioElement }) {
     }
 
     function hangup() {
-        session?.terminate();
+        if (session) {
+            try { session.terminate(); } catch (e) {}
+        }
+        finish('terminated');
     }
 
     function toggleMute() {
