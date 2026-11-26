@@ -73,11 +73,6 @@ export function createSipPhone({ wsUrl, domain, iceServers, audioElement }) {
         }
 
         newSession.on('peerconnection', (e) => attachRemoteAudio(e.peerconnection));
-        // Don't wait for every ICE candidate: our server has a public address,
-        // so the first server-reflexive candidate is enough to start.
-        newSession.on('icecandidate', (e) => {
-            if (e.candidate?.type === 'srflx') e.ready();
-        });
         // Our ringback plays until the call is answered, or until early media
         // (183 with SDP) actually carries sound: ICC answers 180 then 183 with
         // silent early media, so stopping on the 183 alone left the caller in silence.
@@ -190,16 +185,26 @@ export function createSipPhone({ wsUrl, domain, iceServers, audioElement }) {
     }
 
     function call(target) {
-        if (!ua || state.status !== 'registered' || session || !target) return;
+        if (!ua || state.status !== 'registered' || session || !target) {
+            console.warn('[SIP] Call aborted:', { hasUa: !!ua, status: state.status, hasSession: !!session, target });
+            return;
+        }
 
-        const outgoing = ua.call(`sip:${target}@${domain}`, {
-            mediaConstraints,
-            pcConfig,
-            rtcOfferConstraints: { offerToReceiveAudio: true, offerToReceiveVideo: false },
-        });
+        try {
+            console.log(`[SIP] Placing call to: sip:${target}@${domain}`);
+            const outgoing = ua.call(`sip:${target}@${domain}`, {
+                mediaConstraints,
+                pcConfig,
+                rtcOfferConstraints: { offerToReceiveAudio: true, offerToReceiveVideo: false },
+            });
 
-        bindSession(outgoing, 'out');
-        state.call.remote = target;
+            bindSession(outgoing, 'out');
+            state.call.remote = target;
+        } catch (err) {
+            console.error('[SIP] ua.call failed:', err);
+            state.error = err.message || 'Call failed';
+            state.call = null;
+        }
     }
 
     function answer() {

@@ -214,6 +214,7 @@ function startCall(num = null) {
   if (!number) return;
   phone.unlockAudio();
   phone.call(number);
+  Object.assign(phoneState, phone.state);
   dialTarget.value = number;
   showDtmfPad.value = false;
   showTransferModal.value = false;
@@ -289,9 +290,7 @@ function formatDuration(sec) {
     <div v-if="!isLoggedIn" class="login-view">
       <div class="login-card">
         <div class="brand-badge-row">
-          <div class="logo-box">
-            <Phone class="w-6 h-6 text-white" :size="24" />
-          </div>
+          <img src="./assets/mark.png" alt="PingoLine" class="brand-logo-img" />
           <div>
             <h1 class="brand-name">PingoLine</h1>
             <p class="brand-tag">Cloud Business Softphone</p>
@@ -339,9 +338,7 @@ function formatDuration(sec) {
       <!-- Top Brand & Extension Header -->
       <header class="app-header">
         <div class="header-left">
-          <div class="header-logo-icon">
-            <Phone class="w-3.5 h-3.5 text-white" :size="15" />
-          </div>
+          <img src="./assets/mark.png" alt="PingoLine" class="header-logo-mark" />
           <span class="header-title">PingoLine</span>
         </div>
 
@@ -724,6 +721,21 @@ body {
   align-items: center;
   gap: 12px;
   margin-bottom: 20px;
+}
+
+.brand-logo-img {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: contain;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.08);
+}
+
+.header-logo-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: contain;
 }
 
 .logo-box {
