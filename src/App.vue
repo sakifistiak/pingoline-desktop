@@ -61,7 +61,38 @@ const phoneState = reactive({
   history: []
 });
 
+function handleGlobalKeydown(e) {
+  if (!isLoggedIn.value || showTransferModal.value) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  const tag = document.activeElement?.tagName?.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+    return;
+  }
+
+  // Only capture keypad typing when on Dialer tab or in an active call (DTMF)
+  if (activeTab.value !== 'dialer' && phoneState.call?.state !== 'active') {
+    return;
+  }
+
+  const validKeys = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '#', '+'];
+  if (validKeys.includes(e.key)) {
+    e.preventDefault();
+    handleKeyPress(e.key);
+  } else if (e.key === 'Backspace' && !phoneState.call) {
+    e.preventDefault();
+    handleBackspace();
+  } else if ((e.key === 'Escape' || e.key === 'Delete') && !phoneState.call) {
+    e.preventDefault();
+    dialTarget.value = '';
+  } else if (e.key === 'Enter' && !phoneState.call) {
+    e.preventDefault();
+    startCall();
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleGlobalKeydown);
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
@@ -79,6 +110,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown);
   if (timerInterval) clearInterval(timerInterval);
   if (phone) phone.disconnect();
 });
@@ -304,7 +336,7 @@ function formatDuration(sec) {
 
           <div class="form-group">
             <label class="form-label">PBX Domain / Server</label>
-            <input v-model="serverUrl" type="url" placeholder="https://pingoline.com" required class="form-input" />
+            <input v-model="serverUrl" type="text" placeholder="https://pingoline.com or company.pingoline.com" required class="form-input" />
           </div>
 
           <div class="form-group">
