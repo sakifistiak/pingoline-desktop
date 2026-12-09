@@ -1,6 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue';
 import { createSipPhone } from './lib/sipPhone';
+import UpdateNotice from './components/UpdateNotice.vue';
 import { createTones } from './lib/tones';
 import {
   Phone,
@@ -316,6 +317,7 @@ function formatDuration(sec) {
 
 <template>
   <div class="app-root">
+    <UpdateNotice />
     <audio ref="audioElement" autoplay class="hidden-audio" />
 
     <!-- 1. LOGIN SCREEN -->
