@@ -1,7 +1,8 @@
-const { app, BrowserWindow, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, session, shell } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { installUpdate } = require('./updater.cjs');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -59,7 +60,26 @@ app.whenReady().then(async () => {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
+  });
+
+  let updating = null;
+  ipcMain.handle('update:install', () => {
+    updating ??= installUpdate((p) => win.webContents.send('update:progress', p)).finally(() => (updating = null));
+    return updating;
+  });
+
+  // Right click in a text field: Cut / Copy / Paste.
+  win.webContents.on('context-menu', (_e, p) => {
+    if (!p.isEditable) return;
+    Menu.buildFromTemplate([
+      { role: 'cut', enabled: p.editFlags.canCut },
+      { role: 'copy', enabled: p.editFlags.canCopy },
+      { role: 'paste', enabled: p.editFlags.canPaste },
+      { type: 'separator' },
+      { role: 'selectAll' },
+    ]).popup({ window: win });
   });
 
   // Links (the update download) open in the user's browser.

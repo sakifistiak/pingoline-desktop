@@ -21,7 +21,7 @@ cp -a "$ROOT_DIR/node_modules/electron/dist/." "$PKG_DIR/opt/pingoline-dialer/"
 
 # Copy app bundle (dist + electron main + icons + minimal package.json)
 cp -a "$ROOT_DIR/dist" "$PKG_DIR/opt/pingoline-dialer/resources/app/"
-cp "$ROOT_DIR/electron/main.cjs" "$PKG_DIR/opt/pingoline-dialer/resources/app/electron/main.cjs"
+cp "$ROOT_DIR"/electron/*.cjs "$PKG_DIR/opt/pingoline-dialer/resources/app/electron/"
 cp "$ROOT_DIR/src-tauri/icons/128x128.png" "$PKG_DIR/opt/pingoline-dialer/resources/app/src-tauri/icons/128x128.png"
 cat > "$PKG_DIR/opt/pingoline-dialer/resources/app/package.json" << EOF
 {
@@ -60,7 +60,7 @@ Package: pingo-line-dialer
 Version: ${VERSION}
 Architecture: amd64
 Maintainer: PingoLine <support@pingoline.com>
-Depends: libgtk-3-0, libnss3, libasound2t64 | libasound2, libxss1, libgbm1
+Depends: pkexec | policykit-1, libgtk-3-0, libnss3, libasound2t64 | libasound2, libxss1, libgbm1
 Section: net
 Priority: optional
 Description: PingoLine Official Cloud PBX Softphone Dialer

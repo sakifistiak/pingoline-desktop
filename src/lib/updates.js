@@ -36,6 +36,35 @@ function snoozed(version) {
   }
 }
 
+/**
+ * Downloads and installs the update inside the app, then restarts it.
+ * onProgress gets 0..1 (null while the size is unknown).
+ * Returns false when this build can't update itself: offer the download instead.
+ */
+export async function installUpdate(onProgress) {
+  if (window.__TAURI_INTERNALS__) {
+    const { check } = await import('@tauri-apps/plugin-updater');
+    const update = await check();
+    if (!update) return false;
+    let total = 0;
+    let got = 0;
+    await update.downloadAndInstall((e) => {
+      if (e.event === 'Started') total = e.data.contentLength || 0;
+      if (e.event === 'Progress') got += e.data.chunkLength;
+      onProgress(e.event === 'Finished' ? 1 : total ? got / total : null);
+    });
+    const { relaunch } = await import('@tauri-apps/plugin-process');
+    await relaunch();
+    return true;
+  }
+  if (window.pingolineUpdater) {
+    window.pingolineUpdater.onProgress(onProgress);
+    await window.pingolineUpdater.install();
+    return true;
+  }
+  return false;
+}
+
 /** Opens the download in the user's browser (Tauri or Electron). */
 export async function openDownload(url) {
   if (window.__TAURI_INTERNALS__) {

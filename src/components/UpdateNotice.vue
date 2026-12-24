@@ -1,9 +1,14 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
-import { APP_VERSION, checkForUpdate, snooze, openDownload } from '../lib/updates';
+import { APP_VERSION, checkForUpdate, snooze, openDownload, installUpdate } from '../lib/updates';
+
+// Installing restarts the app: never during a call.
+const props = defineProps({ inCall: { type: Boolean, default: false } });
 
 const info = ref(null);
-const opening = ref(false);
+const busy = ref(false);
+const progress = ref(null);
+const error = ref('');
 let timer = null;
 
 const notes = computed(() => {
@@ -12,6 +17,7 @@ const notes = computed(() => {
 });
 
 async function check() {
+  if (busy.value) return;
   try {
     info.value = await checkForUpdate();
   } catch {
@@ -20,11 +26,17 @@ async function check() {
 }
 
 async function update() {
-  opening.value = true;
+  if (busy.value || props.inCall) return;
+  busy.value = true;
+  progress.value = null;
+  error.value = '';
   try {
-    await openDownload(info.value.download_url);
+    if (!(await installUpdate((p) => (progress.value = p)))) await openDownload(info.value.download_url);
+  } catch (e) {
+    console.error('Update failed', e);
+    error.value = 'The update could not be installed. Try again, or download it in your browser.';
   } finally {
-    setTimeout(() => (opening.value = false), 1500);
+    busy.value = false;
   }
 }
 
@@ -66,12 +78,19 @@ onBeforeUnmount(() => clearInterval(timer));
         </div>
 
         <p v-if="info.required" class="upd-warning">This version is no longer supported. Please install the update to keep making calls.</p>
-        <p class="upd-help">The installer opens in your browser. Close PingoLine, run it, and your login stays saved.</p>
+        <div v-if="busy" class="upd-progress" role="status">
+          <div class="upd-bar"><span :class="{ 'upd-wait': progress === null }" :style="{ width: progress === null ? '30%' : `${Math.round(progress * 100)}%` }"></span></div>
+          <p>{{ progress === null ? 'Preparing…' : progress < 1 ? `Downloading… ${Math.round(progress * 100)}%` : 'Installing…' }}</p>
+        </div>
+        <p v-else-if="inCall" class="upd-help">Finish your call first, then update.</p>
+        <p v-else class="upd-help">PingoLine installs the update and restarts by itself. Your login stays saved.</p>
+        <p v-if="error" class="upd-warning" role="alert">{{ error }}</p>
 
         <div class="upd-actions">
-          <button v-if="!info.required" type="button" class="upd-btn upd-later" @click="later">Later</button>
-          <button type="button" class="upd-btn upd-primary" :disabled="opening" @click="update">
-            {{ opening ? 'Opening…' : 'Download update' }}
+          <button v-if="error" type="button" class="upd-btn upd-later" @click="openDownload(info.download_url)">Download</button>
+          <button v-if="!info.required && !busy" type="button" class="upd-btn upd-later" @click="later">Later</button>
+          <button type="button" class="upd-btn upd-primary" :disabled="busy || inCall" @click="update">
+            {{ busy ? 'Updating…' : error ? 'Try again' : 'Update now' }}
           </button>
         </div>
       </div>
@@ -177,6 +196,31 @@ onBeforeUnmount(() => clearInterval(timer));
   font-size: 11.5px;
   color: #6b7280;
   line-height: 1.5;
+}
+.upd-progress {
+  margin-top: 14px;
+  font-size: 11.5px;
+  color: #6b7280;
+}
+.upd-bar {
+  height: 6px;
+  margin-bottom: 6px;
+  border-radius: 3px;
+  background: #f3f4f6;
+  overflow: hidden;
+}
+.upd-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #ffb000, #ff6a00);
+  transition: width 0.2s ease;
+}
+.upd-wait {
+  animation: upd-wait 1.2s ease-in-out infinite alternate;
+}
+@keyframes upd-wait {
+  to { margin-left: 70%; }
 }
 .upd-actions {
   display: flex;

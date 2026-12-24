@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PingoLine Dialer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "identifier": "com.pingoline.dialer",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -42,6 +42,18 @@
           "gstreamer1.0-plugins-good",
           "gstreamer1.0-nice"
         ]
+      }
+    },
+    "createUpdaterArtifacts": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU0MzdBMUI4RTU2RDEzMDcKUldRSEUyM2x1S0UzNU85WW5JQnFrLys3Q1R2ZDdGQmxPSitBVnowb2FqMXdha09UUi9vTXk1OUsK",
+      "endpoints": [
+        "https://pingoline.com/api/app/desktop-updates"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

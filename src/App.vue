@@ -116,6 +116,17 @@ onBeforeUnmount(() => {
   if (phone) phone.disconnect();
 });
 
+// "+880 1711-000000" copied from anywhere becomes a number we can dial.
+function pasteNumber(e) {
+  const text = (e.clipboardData?.getData('text') || '').trim();
+  const clean = (text.startsWith('+') ? '+' : '') + text.replace(/[^0-9*#]/g, '');
+  if (!clean || clean === '+') return;
+  const el = e.target;
+  const from = el.selectionStart ?? dialTarget.value.length;
+  const to = el.selectionEnd ?? from;
+  dialTarget.value = dialTarget.value.slice(0, from) + clean + dialTarget.value.slice(to);
+}
+
 function updateCallTimer() {
   if (phoneState.call?.state === 'active' && phoneState.call?.startedAt) {
     const diff = Math.floor((Date.now() - phoneState.call.startedAt) / 1000);
@@ -317,7 +328,7 @@ function formatDuration(sec) {
 
 <template>
   <div class="app-root">
-    <UpdateNotice />
+    <UpdateNotice :in-call="!!phoneState.call" />
     <audio ref="audioElement" autoplay class="hidden-audio" />
 
     <!-- 1. LOGIN SCREEN -->
@@ -537,6 +548,7 @@ function formatDuration(sec) {
                 class="phone-input num-font"
                 inputmode="tel"
                 @keydown.enter.prevent="startCall()"
+                @paste.prevent="pasteNumber"
               />
               <button
                 v-if="dialTarget"
@@ -986,6 +998,8 @@ body {
 
 .phone-input {
   width: 100%;
+  user-select: text;
+  -webkit-user-select: text;
   border: none;
   background: transparent;
   outline: none;
